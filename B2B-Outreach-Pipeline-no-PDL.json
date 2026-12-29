@@ -1,0 +1,559 @@
+{
+  "name": "B2B Outreach Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -640,
+        80
+      ],
+      "id": "48367116-acd0-4712-a72e-81a03f37b0d4",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "url": "https://api.apollo.io/v1/mixed_people/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"person_titles\": [\"CTO\",\"VP Engineering\",\"Head of Product\"],\n  \"organization_num_employees_ranges\": [\"11,50\",\"51,200\"],\n  \"page\": 1,\n  \"per_page\": 10\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -432,
+        80
+      ],
+      "id": "76e6db96-2a1d-4a4a-9dae-77278980f2d9",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "5ihn8rtxHqkxuHLY",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "# Node: \"Code in Python\" (Run Once for All Items)\n# Scores Apollo contacts. No third-party enrichment, imports or env vars.\n\nPERSONAL = (\"gmail\", \"yahoo\", \"hotmail\", \"outlook\", \"icloud\")\nINDUSTRIES = (\"saas\", \"software\", \"technology\", \"fintech\", \"cloud\", \"cybersecurity\", \"data\")\n\ndef words(text):\n    return \" \" + \" \".join(\"\".join(c if c.isalnum() else \" \" for c in text.lower()).split()) + \" \"\n\ndef has(text, terms):\n    w = words(text)\n    return any(words(t) in w for t in terms)\n\ndef score_contact(person):\n    email = person.get(\"email\") or \"\"\n    title = person.get(\"title\") or \"\"\n    org = person.get(\"organization\") or {}\n    employees = org.get(\"estimated_num_employees\") or 0\n    industry = org.get(\"industry\") or \"\"\n    domain = email.split(\"@\")[-1].lower() if \"@\" in email else \"\"\n\n    score = 0\n    if employees >= 201:  score += 30\n    elif employees >= 51: score += 20\n    elif employees >= 11: score += 10\n\n    if has(title, [\"cto\", \"ceo\", \"coo\", \"cpo\", \"chief\"]):      score += 40\n    elif has(title, [\"vp\", \"vice president\", \"head of\"]):      score += 35\n    elif has(title, [\"director\", \"lead\", \"principal\"]):        score += 25\n    elif has(title, [\"manager\", \"senior\", \"sr\"]):              score += 15\n\n    if domain and domain.split(\".\")[0] not in PERSONAL:        score += 20\n    if has(industry, INDUSTRIES + (\"ai\",)):                    score += 10\n\n    return {\n        \"email\": email,\n        \"first_name\": person.get(\"first_name\") or \"\",\n        \"last_name\": person.get(\"last_name\") or \"\",\n        \"title\": title,\n        \"company\": org.get(\"name\") or \"\",\n        \"employees\": employees,\n        \"score\": min(score, 100),\n        \"email_valid\": \".\" in domain,\n        \"industry\": industry,\n        \"linkedin\": person.get(\"linkedin_url\") or \"\",\n        \"location\": \", \".join(x for x in (person.get(\"city\"), person.get(\"country\")) if x),\n        \"data_source\": \"apollo\",\n    }\n\npeople = _items[0][\"json\"].get(\"people\", []) if _items else []\nresults = [{\"json\": score_contact(p)} for p in people]\nreturn results or [{\"json\": {\"error\": \"No people returned from Apollo\"}}]\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        80
+      ],
+      "id": "0dabe87a-b13f-4f4a-847f-15585a42183a",
+      "name": "Code in Python"
+    },
+    {
+      "parameters": {
+        "operation": "findOneAndUpdate",
+        "collection": "contact_intelligence",
+        "updateKey": "={ \"email\": \"{{ $json.email }}\" }",
+        "upsert": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.2,
+      "position": [
+        -16,
+        80
+      ],
+      "id": "d59f3e7e-93d1-4756-a143-b0d41ac95314",
+      "name": "Find and update documents",
+      "credentials": {
+        "mongoDb": {
+          "id": "i4ST5ycdMzmQQMn1",
+          "name": "MongoDB account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "51a2763b-0c69-4537-9141-cee43d547e5e",
+              "leftValue": "={{ $json.score }}",
+              "rightValue": 70,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "d2f44d54-18f0-4c17-a0d6-aeaaf6d3dc72",
+              "leftValue": "={{ $json.email_valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        192,
+        80
+      ],
+      "id": "9d427ca1-c991-4e40-ada2-25fa39831f08",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "authentication": "appToken",
+        "email": "={{ $json.email }}",
+        "additionalFields": {
+          "companyName": "= {{ $json.company }}",
+          "firstName": "{{ $json.first_name }}",
+          "jobTitle": "= {{ $json.title }}",
+          "lastName": "={{ $json.last_name }}"
+        },
+        "options": {
+          "resolveData": false
+        }
+      },
+      "type": "n8n-nodes-base.hubspot",
+      "typeVersion": 2.2,
+      "position": [
+        400,
+        -16
+      ],
+      "id": "edafe2c2-67d9-4852-aed7-14be84d8035f",
+      "name": "Create or update a contact",
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "W5OZ64vH6hnchI9a",
+          "name": "HubSpot account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "table": {
+          "__rl": true,
+          "value": "low_score_leads",
+          "mode": "list",
+          "cachedResultName": "low_score_leads"
+        },
+        "dataMode": "defineBelow",
+        "valuesToSend": {
+          "values": [
+            {
+              "column": "email",
+              "value": "={{ $json.email }}"
+            },
+            {
+              "column": "score",
+              "value": "={{ $json.score }}"
+            },
+            {
+              "column": "reason",
+              "value": "\"below_threshold\""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mySql",
+      "typeVersion": 2.5,
+      "position": [
+        400,
+        176
+      ],
+      "id": "624fb866-318f-4d18-9b82-28e3fa79b9e5",
+      "name": "Insert rows in a table",
+      "credentials": {
+        "mySql": {
+          "id": "zML0IwnpF0IWUMQa",
+          "name": "MySQL account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "createwithathuldas@gmail.com",
+        "toEmail": "={{ $json.email }}",
+        "subject": "=Quick question for {{ $json.first_name }}",
+        "emailFormat": "text",
+        "text": "=Hi {{ $json.first_name }},\n\n  I noticed {{ $json.company }} is scaling fast\n  in the {{ $json.industry }} space.\n\n  We help teams like yours [value prop].\n  Worth a quick call this week?\n\n  Best, Athul",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        608,
+        -16
+      ],
+      "id": "2519bc34-1f31-41ad-8b96-d23b1dcde150",
+      "name": "Send an Email",
+      "webhookId": "ae611cfb-6d7a-40c9-a4bf-c8a43781dac2",
+      "credentials": {
+        "smtp": {
+          "id": "HxtXUj5WHwmPcssr",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 72,
+        "unit": "hours"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        768,
+        48
+      ],
+      "id": "3a3d53ca-e162-4328-aca9-34bfcbcb2b45",
+      "name": "Wait",
+      "webhookId": "b289a594-94cc-4efa-b2f9-fddfabdc6a9a"
+    },
+    {
+      "parameters": {
+        "url": "https://api.brevo.com/v3/smtp/emails",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{ $json.email }}"
+            },
+            {
+              "name": "limit",
+              "value": "5"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "api-key",
+              "value": "={{ $env.BREVO_SMTP_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        768,
+        208
+      ],
+      "id": "3652a299-d6cc-49bd-a846-50b9303a41d5",
+      "name": "HTTP Request1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Loop over input items and add a new field called 'myNewField' to the JSON of each one\nfor (const item of $input.all()) {\n  item.json.myNewField = 1;\n}\n\nreturn $input.all();"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        752,
+        368
+      ],
+      "id": "7e8286f3-c28b-44d3-9b0a-8529a3a6a883",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "624faa96-a394-435e-a7a6-6b12cc0b9a71",
+              "leftValue": "={{ $json.email_opened }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        752,
+        528
+      ],
+      "id": "573fd6c6-d179-48ce-97e4-a5592fcebd01",
+      "name": "If1"
+    },
+    {
+      "parameters": {
+        "fromEmail": "createwithathuldas@gmail.com",
+        "toEmail": "={{ $json.email }}",
+        "subject": "=Re: Quick question for {{ $json.first_name }}",
+        "emailFormat": "text",
+        "text": "=Hi {{ $json.first_name }}, glad you had a look.\n  Here's my calendar: [Calendly link]\n  Would love to show you what we do for\n  {{ $json.industry }} teams.",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        992,
+        368
+      ],
+      "id": "fe1abf7d-ed3b-499c-8a35-1dd2d4f419ab",
+      "name": "Send an Email1",
+      "webhookId": "ae611cfb-6d7a-40c9-a4bf-c8a43781dac2",
+      "credentials": {
+        "smtp": {
+          "id": "HxtXUj5WHwmPcssr",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "collection": "contact_intelligence",
+        "updateKey": "={ \"email\": \"{{ $json.email }}\" }",
+        "fields": "={ \"$set\": { \"nurture\": true, \"nurture_day\": 0 } }",
+        "upsert": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.2,
+      "position": [
+        976,
+        544
+      ],
+      "id": "3849f0b2-a538-4984-b529-62ddd223ac8b",
+      "name": "Update documents1",
+      "credentials": {
+        "mongoDb": {
+          "id": "i4ST5ycdMzmQQMn1",
+          "name": "MongoDB account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "language": "pythonNative",
+        "pythonCode": "\"\"\"\nanalytics_report.py\n===================\nPaste this into n8n Code node (Python) for Node 11 — Analytics.\n\nQueries MongoDB, computes KPIs, posts to Slack.\n\"\"\"\n\nfrom pymongo import MongoClient\nfrom datetime import datetime, timedelta\nimport requests\n\ndef run_report(_env, items):\n    mongo_uri = _env.get(\"MONGO_URI\", \"\")\n    slack_url = _env.get(\"SLACK_WEBHOOK_URL\", \"\")\n\n    # ── Connect to MongoDB ──────────────────────────────────────\n    client = MongoClient(mongo_uri, serverSelectionTimeoutMS=5000)\n    db  = client[\"outreach_pipeline\"]\n    col = db[\"contact_intelligence\"]\n    evt = db[\"email_events\"]\n\n    # ── Date range: last 7 days ─────────────────────────────────\n    cutoff = datetime.utcnow() - timedelta(days=7)\n\n    # ── Aggregate metrics ───────────────────────────────────────\n    total_fetched   = col.count_documents({\"created_at\": {\"$gte\": cutoff}})\n    total_qualified = col.count_documents({\"created_at\": {\"$gte\": cutoff}, \"score\": {\"$gte\": 70}})\n    total_emailed   = col.count_documents({\"created_at\": {\"$gte\": cutoff}, \"email_sent\": True})\n    total_opened    = col.count_documents({\"created_at\": {\"$gte\": cutoff}, \"email_opened\": True})\n    total_nurture   = col.count_documents({\"nurture\": True})\n\n    # Top industries\n    pipeline = [\n        {\"$match\": {\"created_at\": {\"$gte\": cutoff}, \"score\": {\"$gte\": 70}}},\n        {\"$group\": {\"_id\": \"$industry\", \"count\": {\"$sum\": 1}}},\n        {\"$sort\": {\"count\": -1}},\n        {\"$limit\": 3}\n    ]\n    top_industries = [r[\"_id\"] or \"unknown\" for r in col.aggregate(pipeline)]\n\n    # ── Compute rates ────────────────────────────────────────────\n    def pct(num, denom):\n        return round(num / denom * 100, 1) if denom else 0.0\n\n    qual_rate  = pct(total_qualified, total_fetched)\n    open_rate  = pct(total_opened, total_emailed)\n\n    # ── Format Slack message ─────────────────────────────────────\n    industries_str = \", \".join(top_industries) if top_industries else \"N/A\"\n    msg = (\n        f\"*📊 Weekly Outreach Report — {datetime.utcnow().strftime('%d %b %Y')}*\\n\"\n        f\"─────────────────────────\\n\"\n        f\"*Leads Fetched:*  {total_fetched}\\n\"\n        f\"*Qualified (≥70):* {total_qualified} ({qual_rate}%)\\n\"\n        f\"*Emailed:*        {total_emailed}\\n\"\n        f\"*Opened:*         {total_opened} ({open_rate}%)\\n\"\n        f\"*In Nurture:*     {total_nurture}\\n\"\n        f\"*Top Industries:* {industries_str}\\n\"\n        f\"─────────────────────────\\n\"\n        f\"_Pipeline: n8n · MongoDB · Python · HubSpot_\"\n    )\n\n    # ── Post to Slack ────────────────────────────────────────────\n    slack_status = \"skipped (no webhook set)\"\n    if slack_url and slack_url != \"your_slack_webhook_url_here\":\n        r = requests.post(slack_url, json={\"text\": msg}, timeout=10)\n        slack_status = \"sent\" if r.ok else f\"failed ({r.status_code})\"\n\n    client.close()\n\n    return [{\n        \"json\": {\n            \"report_date\":      datetime.utcnow().isoformat(),\n            \"total_fetched\":    total_fetched,\n            \"total_qualified\":  total_qualified,\n            \"total_emailed\":    total_emailed,\n            \"total_opened\":     total_opened,\n            \"total_nurture\":    total_nurture,\n            \"qual_rate_pct\":    qual_rate,\n            \"open_rate_pct\":    open_rate,\n            \"top_industries\":   top_industries,\n            \"slack_status\":     slack_status,\n        }\n    }]\n\n\n# n8n entry point\nreturn run_report(_env, items)\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1136,
+        464
+      ],
+      "id": "beb19e63-58ee-46e6-9731-84490f2bb1be",
+      "name": "Code in Python1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in Python",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in Python": {
+      "main": [
+        [
+          {
+            "node": "Find and update documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find and update documents": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Create or update a contact",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Insert rows in a table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create or update a contact": {
+      "main": [
+        [
+          {
+            "node": "Send an Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an Email": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "If1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If1": {
+      "main": [
+        [
+          {
+            "node": "Send an Email1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update documents1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send an Email1": {
+      "main": [
+        [
+          {
+            "node": "Code in Python1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update documents1": {
+      "main": [
+        [
+          {
+            "node": "Code in Python1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "0fda3ad0-71d4-49e0-bb7b-19e9af13eba4",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "435d553a5f92c158d39632b47396052fd3051cd0569450c2aa7b41582e3dcf7c"
+  },
+  "id": "LrjWGyy6SA9SLTZJ",
+  "tags": []
+}

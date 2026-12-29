@@ -1,0 +1,27 @@
+# ============================================================
+#  .gitignore — B2B Outreach Pipeline
+# ============================================================
+
+# 🔴 NEVER commit this — contains your real API keys
+.env
+
+# Docker volume data (large, auto-generated)
+n8n-data/
+mongo-data/
+mysql-data/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor
+.vscode/
+.idea/
+
+# Logs
+*.log
